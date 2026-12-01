@@ -1,8 +1,9 @@
 package com.proyecto.servicios.controller;
 
-import com.proyecto.servicios.entity.*;
+import com.proyecto.servicios.entity.CatOcupacion;
 import com.proyecto.servicios.model.GenericResponse;
-import com.proyecto.servicios.repositorys.*;
+import com.proyecto.servicios.repositorys.CatOcupacionRepository;
+import com.proyecto.servicios.service.GeoCatalogService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,19 +22,10 @@ import java.util.Map;
 public class CatalogoController {
 
     @Autowired
-    private CatPaisRepository catPaisRepository;
+    private GeoCatalogService geoCatalogService;
 
     @Autowired
     private CatOcupacionRepository catOcupacionRepository;
-
-    @Autowired
-    private CatEstadoRepository catEstadoRepository;
-
-    @Autowired
-    private CatMunicipioRepository catMunicipioRepository;
-
-    @Autowired
-    private CatColoniaRepository catColoniaRepository;
 
     private String normalize(String text) {
         if (text == null) return "";
@@ -56,25 +48,7 @@ public class CatalogoController {
     @GetMapping("/paises")
     public ResponseEntity<GenericResponse<List<Map<String, Object>>>> obtenerPaises(
             @RequestParam(required = false) String q) {
-        List<CatPais> paises = catPaisRepository.findAllByOrderByIdAsc();
-        List<Map<String, Object>> result = new ArrayList<>();
-        Integer otroId = -1;
-        for (CatPais p : paises) {
-            if ("Otro".equalsIgnoreCase(p.getNombre())) {
-                otroId = p.getId();
-                continue;
-            }
-            if (matchesQuery(p.getNombre(), q)) {
-                Map<String, Object> item = new LinkedHashMap<>();
-                item.put("id", p.getId());
-                item.put("nombre", p.getNombre());
-                result.add(item);
-            }
-        }
-        Map<String, Object> otro = new LinkedHashMap<>();
-        otro.put("id", otroId);
-        otro.put("nombre", "Otro");
-        result.add(otro);
+        List<Map<String, Object>> result = geoCatalogService.obtenerPaises(q);
         return ResponseEntity.ok(GenericResponse.exito("Catálogo de países obtenido exitosamente", result));
     }
 
@@ -105,72 +79,30 @@ public class CatalogoController {
 
     @GetMapping("/estados")
     public ResponseEntity<GenericResponse<List<Map<String, Object>>>> obtenerEstados(
-            @RequestParam Integer paisId,
+            @RequestParam(required = false) Integer paisId,
+            @RequestParam(required = false) String pais,
             @RequestParam(required = false) String q) {
-        List<Map<String, Object>> result = new ArrayList<>();
-        if (paisId != null && paisId > 0) {
-            List<CatEstado> estados = catEstadoRepository.findByPaisIdOrderByNombreAsc(paisId);
-            for (CatEstado e : estados) {
-                if (matchesQuery(e.getNombre(), q)) {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("id", e.getId());
-                    item.put("nombre", e.getNombre());
-                    result.add(item);
-                }
-            }
-        }
-        Map<String, Object> otro = new LinkedHashMap<>();
-        otro.put("id", -1);
-        otro.put("nombre", "Otro");
-        result.add(otro);
+        List<Map<String, Object>> result = geoCatalogService.obtenerEstados(paisId, pais, q);
         return ResponseEntity.ok(GenericResponse.exito("Catálogo de estados obtenido exitosamente", result));
     }
 
     @GetMapping("/municipios")
     public ResponseEntity<GenericResponse<List<Map<String, Object>>>> obtenerMunicipios(
-            @RequestParam Integer estadoId,
+            @RequestParam(required = false) Integer estadoId,
+            @RequestParam(required = false) String pais,
+            @RequestParam(required = false) String estado,
             @RequestParam(required = false) String q) {
-        List<Map<String, Object>> result = new ArrayList<>();
-        if (estadoId != null && estadoId > 0) {
-            List<CatMunicipio> municipios = catMunicipioRepository.findByEstadoIdOrderByNombreAsc(estadoId);
-            for (CatMunicipio m : municipios) {
-                if (matchesQuery(m.getNombre(), q)) {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("id", m.getId());
-                    item.put("nombre", m.getNombre());
-                    result.add(item);
-                }
-            }
-        }
-        Map<String, Object> otro = new LinkedHashMap<>();
-        otro.put("id", -1);
-        otro.put("nombre", "Otro");
-        result.add(otro);
-        return ResponseEntity.ok(GenericResponse.exito("Catálogo de municipios obtenido exitosamente", result));
+        List<Map<String, Object>> result = geoCatalogService.obtenerMunicipios(estadoId, pais, estado, q);
+        return ResponseEntity.ok(GenericResponse.exito("Catálogo de municipios/ciudades obtenido exitosamente", result));
     }
 
     @GetMapping("/colonias")
     public ResponseEntity<GenericResponse<List<Map<String, Object>>>> obtenerColonias(
-            @RequestParam Integer municipioId,
+            @RequestParam(required = false) String codigoPostal,
+            @RequestParam(required = false, defaultValue = "mx") String paisIso2,
+            @RequestParam(required = false) Integer municipioId,
             @RequestParam(required = false) String q) {
-        List<Map<String, Object>> result = new ArrayList<>();
-        if (municipioId != null && municipioId > 0) {
-            List<CatColonia> colonias = catColoniaRepository.findByMunicipioIdOrderByNombreAsc(municipioId);
-            for (CatColonia c : colonias) {
-                if (matchesQuery(c.getNombre(), q)) {
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("id", c.getId());
-                    item.put("nombre", c.getNombre());
-                    item.put("codigoPostal", c.getCodigoPostal());
-                    result.add(item);
-                }
-            }
-        }
-        Map<String, Object> otra = new LinkedHashMap<>();
-        otra.put("id", -1);
-        otra.put("nombre", "Otra");
-        otra.put("codigoPostal", null);
-        result.add(otra);
+        List<Map<String, Object>> result = geoCatalogService.obtenerColoniasPorCodigoPostal(codigoPostal, paisIso2, q);
         return ResponseEntity.ok(GenericResponse.exito("Catálogo de colonias obtenido exitosamente", result));
     }
 }

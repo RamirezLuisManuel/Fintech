@@ -308,6 +308,7 @@ public class UsuarioServiceImpl implements UsuarioService {
         Map<String, Object> perfil = new HashMap<>();
         perfil.put("usuarioId", usuario.getId());
         perfil.put("clienteId", c.getId());
+        perfil.put("rol", usuario.getRol() != null ? usuario.getRol() : "CLIENTE");
         perfil.put("nombre", c.getNombre());
         perfil.put("segundoNombre", c.getSegundoNombre());
         perfil.put("apellidoPaterno", c.getApellidoPaterno());
