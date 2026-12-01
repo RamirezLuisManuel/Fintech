@@ -24,8 +24,11 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Servicio centralizado de correos transaccionales usando Brevo API REST (HTTPS puerto 443).
- * Evita el bloqueo de puertos SMTP (25/465/587) en Render Free y cuenta con respaldo SMTP local.
+ * Servicio centralizado de correos transaccionales sobre HTTPS (puerto 443).
+ * Soporta en orden de prioridad:
+ *  1) Google Apps Script HTTPS Webhook (MAIL_WEBHOOK_URL) — envío directo desde tu Gmail sin bloqueo SMTP ni bloqueo de Brevo.
+ *  2) Brevo API REST (BREVO_API_KEY) — respaldo transaccional HTTPS.
+ *  3) SMTP local (JavaMailSender) — solo desarrollo local.
  */
 @Service
 @Slf4j
@@ -38,6 +41,12 @@ public class EmailNotificationService {
 
     @Autowired(required = false)
     private JavaMailSender mailSender;
+
+    @Value("${mail.webhook.url:}")
+    private String mailWebhookUrl;
+
+    @Value("${mail.webhook.secret:}")
+    private String mailWebhookSecret;
 
     @Value("${brevo.api-key:}")
     private String brevoApiKey;
@@ -55,6 +64,7 @@ public class EmailNotificationService {
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
+                .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
     }
 
@@ -62,18 +72,32 @@ public class EmailNotificationService {
      * Envía código de verificación de 6 dígitos de forma síncrona para confirmar que el correo existe.
      */
     public void sendEmailVerificationCode(String recipientEmail, String code) {
-        String subject = "Código de verificación de correo — Fintech GestoPago";
+        String subject = "Tu código de verificación (" + code + ") — Fintech GestoPago";
+        String bodyHtml =
+                "<p style=\"margin:0 0 14px 0;color:#334155;font-size:15px;line-height:1.6;\">"
+                        + "Recibimos una solicitud para verificar tu dirección de correo electrónico y continuar con la apertura de tu cuenta digital en <strong>Fintech GestoPago</strong>."
+                        + "</p>"
+                        + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:22px 0;\">"
+                        + "<tr><td align=\"center\" style=\"background:#F8FAFC;border:2px dashed #CBD5E1;border-radius:14px;padding:24px 16px;\">"
+                        + "<div style=\"font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#64748B;margin-bottom:8px;\">Código de Verificación</div>"
+                        + "<div style=\"font-size:36px;font-weight:800;letter-spacing:10px;color:#0F172A;font-family:'Courier New',Courier,monospace;\">" + escapeHtml(code) + "</div>"
+                        + "<div style=\"font-size:12px;color:#64748B;margin-top:10px;\">Válido durante <strong>10 minutos</strong></div>"
+                        + "</td></tr></table>"
+                        + buildCalloutBox(
+                        "#EFF6FF", "#BFDBFE", "#1E40AF",
+                        "Por tu seguridad, nunca compartas este código con nadie. Nuestro equipo jamás te lo solicitará por teléfono o mensaje."
+                );
+
         String html = buildEmailShell(
-                "Verifica tu Correo Electrónico",
+                "VERIFICACIÓN DE CORREO",
+                "#1E3A8A",
                 "#0F172A",
-                "<p>Para continuar con la apertura de tu cuenta digital, ingresa el siguiente código de verificación de 6 dígitos:</p>"
-                        + "<div style=\"margin:22px 0;padding:18px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;text-align:center;\">"
-                        + "<span style=\"font-size:32px;font-weight:800;letter-spacing:8px;color:#0F172A;font-family:monospace;\">" + escapeHtml(code) + "</span>"
-                        + "</div>"
-                        + "<p style=\"color:#64748B;font-size:13px;\">Este código expira en <strong>10 minutos</strong>. Si no solicitaste este registro, ignora este mensaje.</p>"
+                "Confirma tu correo electrónico",
+                "Un paso rápido para proteger tu nueva cuenta digital",
+                bodyHtml
         );
         String text = "Tu código de verificación de correo para Fintech GestoPago es: " + code
-                + "\nExpira en 10 minutos.";
+                + "\nEste código expira en 10 minutos. No lo compartas con nadie.";
         sendEmail(recipientEmail, subject, html, text, true);
     }
 
@@ -82,19 +106,34 @@ public class EmailNotificationService {
      */
     public void sendAccountOpenedEmail(String recipientEmail, String nombreCompleto, String numeroCuenta) {
         String safeName = (nombreCompleto != null && !nombreCompleto.isBlank()) ? nombreCompleto : "Cliente";
-        String subject = "¡Bienvenido(a) a Fintech GestoPago! — Cuenta Digital Aperturada";
+        String subject = "¡Bienvenido(a) a Fintech GestoPago! — Cuenta Digital Activa";
+
+        Map<String, String> rows = new LinkedHashMap<>();
+        rows.put("Titular de la Cuenta", safeName);
+        rows.put("Número de Cuenta", numeroCuenta);
+        rows.put("Saldo Inicial", "$0.00 MXN");
+        rows.put("Estado de la Cuenta", "Activa");
+        rows.put("Fecha de Apertura", LocalDateTime.now().format(DATE_FMT));
+
+        String bodyHtml =
+                "<p style=\"margin:0 0 14px 0;color:#334155;font-size:15px;line-height:1.6;\">"
+                        + "Hola <strong>" + escapeHtml(safeName) + "</strong>, te damos la bienvenida a <strong>Fintech GestoPago</strong>. "
+                        + "Tu cuenta digital ha sido aperturada exitosamente y ya está lista para operar."
+                        + "</p>"
+                        + buildHighlightBanner("#ECFDF5", "#A7F3D0", "#065F46", "NÚMERO DE CUENTA ASIGNADO", numeroCuenta)
+                        + buildSummaryTable(rows)
+                        + buildCalloutBox(
+                        "#F8FAFC", "#E2E8F0", "#334155",
+                        "<strong>Recomendaciones de seguridad:</strong> Configura Google Authenticator (2FA) con tu clave secreta y resguarda tu PIN de 4 dígitos para autorizar tus pagos."
+                );
+
         String html = buildEmailShell(
-                "Apertura de Cuenta Exitosa",
+                "CUENTA ACTIVA",
                 "#166534",
-                "<p>Hola <strong>" + escapeHtml(safeName) + "</strong>,</p>"
-                        + "<p>Tu cuenta digital en <strong>Fintech GestoPago</strong> fue creada correctamente y ya se encuentra activa.</p>"
-                        + buildSummaryTable(Map.of(
-                        "Titular", safeName,
-                        "Número de Cuenta", numeroCuenta,
-                        "Saldo Inicial", "$0.00 MXN",
-                        "Fecha de Apertura", LocalDateTime.now().format(DATE_FMT)
-                ))
-                        + "<p style=\"color:#64748B;font-size:13px;\">Recuerda configurar Google Authenticator y resguardar tu PIN de 4 dígitos para autorizar tus operaciones.</p>"
+                "#064E3B",
+                "¡Tu cuenta digital está lista!",
+                "Apertura completada exitosamente",
+                bodyHtml
         );
         String text = "Hola " + safeName + ", tu cuenta digital " + numeroCuenta
                 + " en Fintech GestoPago fue aperturada con saldo inicial de $0.00 MXN.";
@@ -116,26 +155,40 @@ public class EmailNotificationService {
         String safeName = (nombreCompleto != null && !nombreCompleto.isBlank()) ? nombreCompleto : "Cliente";
         String montoFmt = formatMxn(monto);
         String fechaFmt = (fecha != null ? fecha : LocalDateTime.now()).format(DATE_FMT);
+
         Map<String, String> rows = new LinkedHashMap<>();
         rows.put("Producto / Servicio", productoNombre);
-        rows.put("Importe Pagado", montoFmt);
-        rows.put("Estado", "Compra Exitosa (Código 01)");
+        rows.put("Estado", "Aprobada (Código 01)");
         rows.put("Folio UPC", upc != null ? upc : "N/A");
         if (authorization != null && !authorization.isBlank() && !"-1".equals(authorization)) {
             rows.put("Autorización Carrier", authorization);
         }
-        if (pinDigital != null && !pinDigital.isBlank()) {
-            rows.put("PIN / Código Digital", pinDigital);
-        }
         rows.put("Fecha y Hora", fechaFmt);
+
+        StringBuilder body = new StringBuilder();
+        body.append("<p style=\"margin:0 0 14px 0;color:#334155;font-size:15px;line-height:1.6;\">")
+                .append("Hola <strong>").append(escapeHtml(safeName)).append("</strong>, tu operación en <strong>Fintech GestoPago</strong> fue aprobada y aplicada correctamente.")
+                .append("</p>")
+                .append(buildHighlightBanner("#ECFDF5", "#A7F3D0", "#065F46", "IMPORTE PAGADO", montoFmt));
+
+        if (pinDigital != null && !pinDigital.isBlank()) {
+            body.append(buildHighlightBanner("#EFF6FF", "#BFDBFE", "#1E3A8A", "PIN / CÓDIGO DIGITAL", pinDigital));
+        }
+
+        body.append(buildSummaryTable(rows))
+                .append(buildCalloutBox(
+                        "#F0FDF4", "#BBF7D0", "#166534",
+                        "Conserva este comprobante para cualquier aclaración. También puedes consultarlo en cualquier momento desde tu Historial de Compras."
+                ));
 
         String subject = "Comprobante de Compra Exitosa (" + montoFmt + ") — Fintech GestoPago";
         String html = buildEmailShell(
-                "Compra Exitosa",
-                "#166534",
-                "<p>Hola <strong>" + escapeHtml(safeName) + "</strong>,</p>"
-                        + "<p>Tu compra ante GestoPago fue aprobada y procesada correctamente:</p>"
-                        + buildSummaryTable(rows)
+                "COMPRA APROBADA",
+                "#15803D",
+                "#14532D",
+                "Comprobante de Pago",
+                productoNombre,
+                body.toString()
         );
         String text = "Compra exitosa en Fintech GestoPago: " + productoNombre
                 + " por " + montoFmt + ". Folio UPC: " + upc;
@@ -157,34 +210,51 @@ public class EmailNotificationService {
         String safeName = (nombreCompleto != null && !nombreCompleto.isBlank()) ? nombreCompleto : "Cliente";
         String montoFmt = formatMxn(monto);
         String fechaFmt = (fecha != null ? fecha : LocalDateTime.now()).format(DATE_FMT);
+
         Map<String, String> rows = new LinkedHashMap<>();
         rows.put("Producto / Servicio", productoNombre);
-        rows.put("Importe", montoFmt);
-        rows.put("Estado", "Compra Rechazada");
-        rows.put("Código de Error", providerCode != null ? providerCode : "N/A");
+        rows.put("Importe Solicitado", montoFmt);
+        rows.put("Estado", "Rechazada");
+        rows.put("Código de Respuesta", providerCode != null ? providerCode : "N/A");
         rows.put("Motivo", providerMessage != null ? providerMessage : "Operación rechazada por el proveedor");
         rows.put("Folio UPC", upc != null ? upc : "N/A");
         rows.put("Fecha y Hora", fechaFmt);
 
+        String bodyHtml =
+                "<p style=\"margin:0 0 14px 0;color:#334155;font-size:15px;line-height:1.6;\">"
+                        + "Hola <strong>" + escapeHtml(safeName) + "</strong>, te informamos que tu intento de compra no pudo completarse."
+                        + "</p>"
+                        + buildHighlightBanner("#FEF2F2", "#FECACA", "#991B1B", "SIN CARGO DEFINITIVO", montoFmt + " — Saldo liberado")
+                        + buildSummaryTable(rows)
+                        + buildCalloutBox(
+                        "#FFFBEB", "#FDE68A", "#92400E",
+                        "<strong>Tu dinero está seguro:</strong> No se realizó ningún cobro definitivo y el monto retenido fue reintegrado automáticamente a tu saldo disponible."
+                );
+
         String subject = "Aviso de Compra Rechazada — Fintech GestoPago";
         String html = buildEmailShell(
-                "Compra Rechazada",
-                "#991B1B",
-                "<p>Hola <strong>" + escapeHtml(safeName) + "</strong>,</p>"
-                        + "<p>Tu intento de compra no pudo completarse. <strong>No se aplicó ningún cargo definitivo</strong> y tu saldo retenido fue liberado automáticamente.</p>"
-                        + buildSummaryTable(rows)
+                "COMPRA RECHAZADA",
+                "#B91C1C",
+                "#7F1D1D",
+                "Operación no completada",
+                productoNombre,
+                bodyHtml
         );
         String text = "Compra rechazada en Fintech GestoPago: " + productoNombre
                 + " por " + montoFmt + ". Código: " + providerCode + " — " + providerMessage
-                + ". Tu saldo fue liberado.";
+                + ". Tu saldo fue liberado automáticamente.";
         sendAsync(recipientEmail, subject, html, text);
     }
 
     public void sendPlainEmail(String recipientEmail, String subject, String text) {
         String html = buildEmailShell(
-                subject,
+                "NOTIFICACIÓN",
+                "#1E3A8A",
                 "#0F172A",
-                "<p style=\"white-space:pre-line;\">" + escapeHtml(text) + "</p>"
+                subject,
+                "Aviso de seguridad de Fintech GestoPago",
+                "<p style=\"margin:0;color:#334155;font-size:15px;line-height:1.7;white-space:pre-line;\">"
+                        + escapeHtml(text) + "</p>"
         );
         sendEmail(recipientEmail, subject, html, text, false);
     }
@@ -203,10 +273,53 @@ public class EmailNotificationService {
     private void sendEmail(String recipientEmail, String subject, String html, String text, boolean throwOnError) {
         if (recipientEmail == null || recipientEmail.isBlank()) return;
 
+        // 1) Prioridad 1: Google Apps Script HTTPS Webhook (usa tu propio Gmail por puerto 443 sin bloqueos)
+        if (mailWebhookUrl != null && !mailWebhookUrl.isBlank()) {
+            try {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("secret", mailWebhookSecret != null ? mailWebhookSecret.trim() : "");
+                payload.put("to", recipientEmail.trim());
+                payload.put("subject", subject);
+                payload.put("html", html);
+                payload.put("text", text);
+                payload.put("senderName", senderName);
+
+                String jsonBody = objectMapper.writeValueAsString(payload);
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(mailWebhookUrl.trim()))
+                        .timeout(Duration.ofSeconds(18))
+                        .header("Content-Type", "application/json")
+                        .header("Accept", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                        .build();
+
+                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                String respBody = response.body() != null ? response.body() : "";
+                if (response.statusCode() >= 200 && response.statusCode() < 300
+                        && !respBody.toLowerCase(Locale.ROOT).contains("\"ok\":false")) {
+                    log.info("Correo enviado exitosamente via Webhook HTTPS a {} ({})", recipientEmail, subject);
+                    return;
+                }
+                log.error("Mail Webhook devolvio HTTP {}: {}", response.statusCode(), respBody);
+                if (throwOnError) {
+                    throw new IllegalStateException("No fue posible enviar el correo de verificacion via Webhook (HTTP " + response.statusCode() + ").");
+                }
+                return;
+            } catch (Exception ex) {
+                log.error("Error enviando correo via Webhook HTTPS a {}: {}", recipientEmail, ex.getMessage());
+                if (throwOnError) {
+                    throw new IllegalStateException("Error de comunicacion al enviar el correo de verificacion.", ex);
+                }
+                return;
+            }
+        }
+
+        // 2) Prioridad 2: Brevo API REST (HTTPS puerto 443)
         if (brevoApiKey != null && !brevoApiKey.isBlank()) {
             try {
                 Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("sender", Map.of("name", senderName, "email", senderEmail));
+                payload.put("sender", Map.of("name", senderName, "email", senderEmail.trim()));
+                payload.put("replyTo", Map.of("name", senderName, "email", senderEmail.trim()));
                 payload.put("to", List.of(Map.of("email", recipientEmail.trim())));
                 payload.put("subject", subject);
                 payload.put("htmlContent", html);
@@ -241,7 +354,7 @@ public class EmailNotificationService {
             }
         }
 
-        // Respaldo SMTP solo para entorno local si BREVO_API_KEY no esta configurada
+        // 3) Respaldo SMTP solo para entorno local
         if (mailSender != null) {
             try {
                 SimpleMailMessage msg = new SimpleMailMessage();
@@ -259,36 +372,87 @@ public class EmailNotificationService {
                 }
             }
         } else if (throwOnError) {
-            throw new IllegalStateException("El servicio de correo (Brevo) no esta configurado en el servidor.");
+            throw new IllegalStateException("El servicio de correo no esta configurado en el servidor.");
         }
     }
 
-    private String buildEmailShell(String headerTitle, String headerColor, String bodyHtml) {
-        return "<!DOCTYPE html><html><body style=\"margin:0;padding:24px;background:#F1F5F9;font-family:Arial,Helvetica,sans-serif;color:#0F172A;\">"
-                + "<div style=\"max-width:560px;margin:0 auto;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #E2E8F0;\">"
-                + "<div style=\"background:" + headerColor + ";padding:24px 28px;color:#FFFFFF;\">"
-                + "<div style=\"font-size:12px;letter-spacing:1px;text-transform:uppercase;opacity:0.85;\">Fintech GestoPago</div>"
-                + "<div style=\"font-size:21px;font-weight:700;margin-top:4px;\">" + escapeHtml(headerTitle) + "</div>"
-                + "</div>"
-                + "<div style=\"padding:24px 28px;font-size:14px;line-height:1.6;\">"
+    private String buildEmailShell(
+            String badgeLabel,
+            String accentColor,
+            String darkColor,
+            String headerTitle,
+            String headerSubtitle,
+            String bodyHtml) {
+        return "<!DOCTYPE html><html lang=\"es\"><head><meta charset=\"UTF-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\"></head>"
+                + "<body style=\"margin:0;padding:0;background-color:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0F172A;\">"
+                + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background-color:#F1F5F9;padding:28px 12px;\">"
+                + "<tr><td align=\"center\">"
+                + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:580px;background-color:#FFFFFF;border-radius:18px;overflow:hidden;border:1px solid #E2E8F0;box-shadow:0 8px 24px rgba(15,23,42,0.06);\">"
+                // Header
+                + "<tr><td style=\"background:linear-gradient(135deg," + accentColor + " 0%," + darkColor + " 100%);background-color:" + darkColor + ";padding:28px 30px;color:#FFFFFF;\">"
+                + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr>"
+                + "<td style=\"vertical-align:middle;\">"
+                + "<span style=\"display:inline-block;background:rgba(255,255,255,0.16);border:1px solid rgba(255,255,255,0.28);color:#FFFFFF;font-size:10.5px;font-weight:700;letter-spacing:1.3px;padding:4px 10px;border-radius:999px;text-transform:uppercase;\">"
+                + escapeHtml(badgeLabel) + "</span>"
+                + "</td>"
+                + "<td align=\"right\" style=\"vertical-align:middle;font-size:12px;font-weight:700;letter-spacing:0.6px;opacity:0.9;\">Fintech GestoPago</td>"
+                + "</tr></table>"
+                + "<h1 style=\"margin:16px 0 4px 0;font-size:23px;font-weight:800;line-height:1.25;color:#FFFFFF;\">" + escapeHtml(headerTitle) + "</h1>"
+                + "<p style=\"margin:0;font-size:13.5px;color:rgba(255,255,255,0.86);line-height:1.4;\">" + escapeHtml(headerSubtitle) + "</p>"
+                + "</td></tr>"
+                // Body
+                + "<tr><td style=\"padding:28px 30px 22px 30px;\">"
                 + bodyHtml
-                + "</div>"
-                + "<div style=\"padding:14px 28px;background:#F8FAFC;border-top:1px solid #E2E8F0;font-size:11.5px;color:#64748B;text-align:center;\">"
-                + "Este es un correo automático de Fintech GestoPago. Por favor no respondas a este mensaje."
-                + "</div></div></body></html>";
+                + "</td></tr>"
+                // Footer con aviso de privacidad y contacto (cumplimiento anti-spam / transaccional)
+                + "<tr><td style=\"padding:18px 30px 24px 30px;background-color:#F8FAFC;border-top:1px solid #E2E8F0;text-align:center;\">"
+                + "<p style=\"margin:0 0 6px 0;font-size:12px;font-weight:700;color:#334155;\">Fintech GestoPago — Plataforma de Servicios Digitales</p>"
+                + "<p style=\"margin:0 0 8px 0;font-size:11.5px;color:#64748B;line-height:1.5;\">"
+                + "Recibiste este correo transaccional porque solicitaste una verificación o realizaste una operación en nuestra aplicación."
+                + "</p>"
+                + "<p style=\"margin:0;font-size:11px;color:#94A3B8;line-height:1.5;\">"
+                + "Aviso de privacidad: tus datos se utilizan exclusivamente para operar tu cuenta y emitir comprobantes. "
+                + "Soporte y contacto: " + escapeHtml(senderEmail)
+                + "</p>"
+                + "</td></tr>"
+                + "</table>"
+                + "</td></tr></table></body></html>";
+    }
+
+    private String buildHighlightBanner(String bg, String border, String textColor, String label, String value) {
+        return "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:18px 0;\">"
+                + "<tr><td style=\"background:" + bg + ";border:1px solid " + border + ";border-radius:12px;padding:16px 18px;text-align:center;\">"
+                + "<div style=\"font-size:10.5px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:" + textColor + ";opacity:0.85;margin-bottom:4px;\">"
+                + escapeHtml(label) + "</div>"
+                + "<div style=\"font-size:22px;font-weight:800;color:" + textColor + ";letter-spacing:0.5px;font-family:'Courier New',Courier,monospace;\">"
+                + escapeHtml(value) + "</div>"
+                + "</td></tr></table>";
+    }
+
+    private String buildCalloutBox(String bg, String border, String textColor, String htmlMessage) {
+        return "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-top:18px;\">"
+                + "<tr><td style=\"background:" + bg + ";border-left:4px solid " + border + ";border-radius:8px;padding:12px 16px;font-size:12.5px;line-height:1.55;color:" + textColor + ";\">"
+                + htmlMessage
+                + "</td></tr></table>";
     }
 
     private String buildSummaryTable(Map<String, String> rows) {
         StringBuilder sb = new StringBuilder();
-        sb.append("<table style=\"width:100%;border-collapse:collapse;margin:16px 0;font-size:13.5px;\">");
+        sb.append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:16px 0;border:1px solid #E2E8F0;border-radius:12px;overflow:hidden;border-collapse:separate;\">");
+        int i = 0;
+        int total = rows.size();
         for (Map.Entry<String, String> e : rows.entrySet()) {
-            sb.append("<tr>")
-                    .append("<td style=\"padding:8px 0;color:#64748B;border-bottom:1px solid #F1F5F9;\">")
+            String rowBg = (i % 2 == 0) ? "#FFFFFF" : "#F8FAFC";
+            String borderBottom = (i < total - 1) ? "border-bottom:1px solid #E2E8F0;" : "";
+            sb.append("<tr style=\"background-color:").append(rowBg).append(";\">")
+                    .append("<td style=\"padding:11px 14px;font-size:13px;color:#64748B;").append(borderBottom).append("\">")
                     .append(escapeHtml(e.getKey()))
                     .append("</td>")
-                    .append("<td style=\"padding:8px 0;text-align:right;font-weight:600;color:#0F172A;border-bottom:1px solid #F1F5F9;\">")
+                    .append("<td align=\"right\" style=\"padding:11px 14px;font-size:13px;font-weight:700;color:#0F172A;").append(borderBottom).append("\">")
                     .append(escapeHtml(e.getValue()))
                     .append("</td></tr>");
+            i++;
         }
         sb.append("</table>");
         return sb.toString();
