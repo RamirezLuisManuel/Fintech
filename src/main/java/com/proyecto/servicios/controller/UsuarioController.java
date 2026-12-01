@@ -33,6 +33,29 @@ public class UsuarioController {
     private PasswordEncoder passwordEncoder;
     @org.springframework.beans.factory.annotation.Autowired
     private com.proyecto.servicios.service.EmailVerificationService emailVerificationService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.proyecto.servicios.repositorys.ClienteRepository clienteRepository;
+
+    @PostMapping(value = "/auth/validar-identidad", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<GenericResponse<Map<String, Boolean>>> validarIdentidadRegistro(
+            @RequestBody Map<String, String> body) {
+        String curp = body != null && body.get("curp") != null ? body.get("curp").trim().toUpperCase() : "";
+        String rfc = body != null && body.get("rfc") != null ? body.get("rfc").trim().toUpperCase() : "";
+        boolean curpRegistrada = !curp.isEmpty() && clienteRepository.existsByCurp(curp);
+        boolean rfcRegistrado = !rfc.isEmpty() && clienteRepository.existsByRfc(rfc);
+        Map<String, Boolean> data = Map.of(
+                "curpRegistrada", curpRegistrada,
+                "rfcRegistrado", rfcRegistrado
+        );
+        if (curpRegistrada || rfcRegistrado) {
+            String msg = (curpRegistrada && rfcRegistrado)
+                    ? "La CURP y el RFC ya se encuentran registrados."
+                    : (curpRegistrada ? "La CURP ya se encuentra registrada." : "El RFC ya se encuentra registrado.");
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(new GenericResponse<>(2, msg, data));
+        }
+        return ResponseEntity.ok(GenericResponse.exito("Identidad disponible para registro", data));
+    }
 
     @PostMapping(value = "/auth/email/send-code", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<GenericResponse<Map<String, String>>> sendEmailVerificationCode(

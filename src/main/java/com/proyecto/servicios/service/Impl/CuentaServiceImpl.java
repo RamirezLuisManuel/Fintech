@@ -27,8 +27,13 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class CuentaServiceImpl implements CuentaService {
 
+    private static final int MAX_CUENTAS_ACTIVAS = 5;
+
     private final CuentaRepository cuentaRepository;
     private final ClienteRepository clienteRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.proyecto.servicios.service.EmailNotificationService emailNotificationService;
 
     @Override
     @Transactional(readOnly = true)
@@ -75,15 +80,36 @@ public class CuentaServiceImpl implements CuentaService {
             throw new OperacionNoPermitidaException("El cliente esta inactivo. No puede crear cuentas.");
         }
 
+        long cuentasActivas = cuentaRepository.findByClienteId(clienteId).stream()
+                .filter(c -> Boolean.TRUE.equals(c.getActivo()))
+                .count();
+        if (cuentasActivas >= MAX_CUENTAS_ACTIVAS) {
+            throw new OperacionNoPermitidaException("Has alcanzado el limite maximo de " + MAX_CUENTAS_ACTIVAS + " tarjetas activas.");
+        }
+
         Cuenta nuevaCuenta = new Cuenta();
         nuevaCuenta.setCliente(cliente);
         nuevaCuenta.setNumeroCuenta(generarNumeroCuentaUnico());
         nuevaCuenta.setSaldo(new BigDecimal("0.00"));
+        nuevaCuenta.setSaldoRetenido(new BigDecimal("0.00"));
         nuevaCuenta.setActivo(true);
         nuevaCuenta.setCreatedAt(LocalDateTime.now());
         nuevaCuenta.setUpdatedAt(LocalDateTime.now());
 
-        return CuentaResponseDTO.fromEntity(cuentaRepository.save(nuevaCuenta));
+        Cuenta saved = cuentaRepository.save(nuevaCuenta);
+        if (emailNotificationService != null && cliente.getCorreo() != null && !cliente.getCorreo().isBlank()) {
+            String nombreCompleto = java.util.stream.Stream.of(
+                            cliente.getNombre(),
+                            cliente.getSegundoNombre(),
+                            cliente.getApellidoPaterno(),
+                            cliente.getApellidoMaterno())
+                    .filter(s -> s != null && !s.isBlank())
+                    .map(String::trim)
+                    .collect(Collectors.joining(" "));
+            emailNotificationService.sendAccountOpenedEmail(
+                    cliente.getCorreo(), nombreCompleto, saved.getNumeroCuenta());
+        }
+        return CuentaResponseDTO.fromEntity(saved);
     }
 
     @Override
@@ -100,6 +126,17 @@ public class CuentaServiceImpl implements CuentaService {
         }
         if (!cuenta.getActivo()) {
             throw new DatoDuplicadoException("La cuenta ya estaba dada de baja.");
+        }
+        long cuentasActivas = cuentaRepository.findByClienteId(clienteId).stream()
+                .filter(c -> Boolean.TRUE.equals(c.getActivo()))
+                .count();
+        if (cuentasActivas <= 1) {
+            throw new OperacionNoPermitidaException("No puedes dar de baja tu unica tarjeta activa.");
+        }
+        BigDecimal saldo = cuenta.getSaldo() != null ? cuenta.getSaldo() : BigDecimal.ZERO;
+        BigDecimal retenido = cuenta.getSaldoRetenido() != null ? cuenta.getSaldoRetenido() : BigDecimal.ZERO;
+        if (saldo.compareTo(BigDecimal.ZERO) > 0 || retenido.compareTo(BigDecimal.ZERO) > 0) {
+            throw new OperacionNoPermitidaException("Solo puedes dar de baja una tarjeta con saldo disponible y retenido en $0.00.");
         }
 
         cuenta.setActivo(false);
