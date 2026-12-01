@@ -35,6 +35,8 @@ public class UsuarioController {
     private com.proyecto.servicios.service.EmailVerificationService emailVerificationService;
     @org.springframework.beans.factory.annotation.Autowired
     private com.proyecto.servicios.repositorys.ClienteRepository clienteRepository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.proyecto.servicios.service.TotpService totpService;
 
     @PostMapping(value = "/auth/validar-identidad", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<GenericResponse<Map<String, Boolean>>> validarIdentidadRegistro(
@@ -161,17 +163,23 @@ public class UsuarioController {
     public ResponseEntity<GenericResponse<Map<String, Boolean>>> verificarPin(
             @RequestBody Map<String, String> body,
             @AuthenticationPrincipal CustomUserDetails principal) {
-        String pin = body != null ? body.get("pin") : null;
-        if (pin == null || !pin.matches("^\\d{4}$")) {
+        String code = body != null && body.get("pin") != null ? body.get("pin").trim() : null;
+        if (code == null || !(code.matches("^\\d{4}$") || code.matches("^\\d{6}$"))) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(GenericResponse.errorValidacion("El PIN debe contener exactamente 4 digitos."));
+                    .body(GenericResponse.errorValidacion("Ingresa tu PIN de 4 digitos o tu codigo de 6 digitos de Google Authenticator."));
         }
-        String storedPinHash = principal.getUsuario().getPin();
-        boolean valid = storedPinHash != null && passwordEncoder.matches(pin, storedPinHash);
+        boolean valid;
+        if (code.matches("^\\d{6}$")) {
+            String totpSecret = principal.getUsuario().getTotpSecret();
+            valid = totpSecret != null && !totpSecret.isBlank() && totpService.verifyCode(totpSecret, code);
+        } else {
+            String storedPinHash = principal.getUsuario().getPin();
+            valid = storedPinHash != null && passwordEncoder.matches(code, storedPinHash);
+        }
         if (!valid) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(GenericResponse.errorNegocio("PIN de seguridad incorrecto."));
+                    .body(GenericResponse.errorNegocio("PIN o codigo de Google Authenticator incorrecto."));
         }
-        return ResponseEntity.ok(GenericResponse.exito("PIN verificado correctamente.", Map.of("valido", true)));
+        return ResponseEntity.ok(GenericResponse.exito("Verificacion de seguridad exitosa.", Map.of("valido", true)));
     }
 }

@@ -1,5 +1,6 @@
 package com.proyecto.servicios.controller;
 
+import com.proyecto.servicios.config.CustomUserDetails;
 import com.proyecto.servicios.entity.Cliente;
 import com.proyecto.servicios.entity.Cuenta;
 import com.proyecto.servicios.entity.Usuario;
@@ -11,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -68,7 +70,8 @@ public class AdminController {
     @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public ResponseEntity<GenericResponse<Map<String, Object>>> actualizarSaldoCuenta(
-            @RequestBody Map<String, Object> body) {
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal CustomUserDetails principal) {
         if (body == null || body.get("numeroCuenta") == null || body.get("monto") == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "numeroCuenta y monto son obligatorios");
@@ -96,6 +99,14 @@ public class AdminController {
 
         Cuenta cuenta = cuentaRepository.findByNumeroCuenta(numeroCuenta)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Cuenta no encontrada: " + numeroCuenta));
+
+        if (principal != null && cuenta.getCliente() != null
+                && (Objects.equals(cuenta.getCliente().getId(), principal.getClienteId())
+                || (cuenta.getCliente().getCorreo() != null
+                    && cuenta.getCliente().getCorreo().equalsIgnoreCase(principal.getUsername())))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Por politicas de seguridad, un administrador no puede modificar sus propios fondos ni datos.");
+        }
 
         BigDecimal saldoActual = cuenta.getSaldo() != null ? cuenta.getSaldo() : BigDecimal.ZERO;
         BigDecimal retenido = cuenta.getSaldoRetenido() != null ? cuenta.getSaldoRetenido() : BigDecimal.ZERO;

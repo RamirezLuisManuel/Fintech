@@ -33,12 +33,29 @@ public class GestoPagoPaymentValidator {
     private final GestoPagoGatewayService gatewayService;
     private final ObjectMapper objectMapper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TotpService totpService;
+
     public void validatePin(Usuario usuario, String rawPin, PasswordEncoder passwordEncoder) {
+        String code = rawPin != null ? rawPin.trim() : "";
+        if (code.matches("^\\d{6}$")) {
+            TotpService verifier = this.totpService != null ? this.totpService : new TotpService();
+            String totpSecret = usuario.getTotpSecret();
+            if (totpSecret == null || totpSecret.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.PRECONDITION_REQUIRED,
+                        "El usuario no tiene configurado Google Authenticator (2FA)");
+            }
+            if (!verifier.verifyCode(totpSecret, code)) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                        "El codigo de Google Authenticator es incorrecto o ha expirado");
+            }
+            return;
+        }
         if (usuario.getPin() == null || usuario.getPin().isBlank()) {
             throw new ResponseStatusException(HttpStatus.PRECONDITION_REQUIRED,
                     "El usuario no tiene configurado un PIN de seguridad");
         }
-        if (!passwordEncoder.matches(rawPin, usuario.getPin())) {
+        if (!passwordEncoder.matches(code, usuario.getPin())) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
                     "El PIN de autorizacion es incorrecto");
         }
