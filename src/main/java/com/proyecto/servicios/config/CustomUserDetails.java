@@ -2,9 +2,10 @@ package com.proyecto.servicios.config;
 
 import com.proyecto.servicios.entity.Usuario;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import java.util.Collection;
-import java.util.Collections;
+import java.util.List;
 
 public class CustomUserDetails implements UserDetails {
 
@@ -28,8 +29,10 @@ public class CustomUserDetails implements UserDetails {
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
-        // Roles eliminados por peticion del usuario
-        return Collections.emptyList();
+        String rol = usuario.getRol() != null && !usuario.getRol().isBlank()
+                ? usuario.getRol().trim().toUpperCase()
+                : "CLIENTE";
+        return List.of(new SimpleGrantedAuthority("ROLE_" + rol));
     }
 
     @Override

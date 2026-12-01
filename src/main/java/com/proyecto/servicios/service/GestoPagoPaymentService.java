@@ -62,6 +62,9 @@ public class GestoPagoPaymentService {
     private final GestoPagoPaymentValidator paymentValidator;
     private final PasswordEncoder passwordEncoder;
 
+    @Autowired(required = false)
+    private EmailNotificationService emailNotificationService;
+
     @Value("${gestopago.commercial-unit:083}")
     private String commercialUnit;
 
@@ -155,6 +158,7 @@ public class GestoPagoPaymentService {
                             ? verifyResponse
                             : GestoPagoTxXmlParser.buildIpBlockedResponse();
                     GestoPagoTransaction failedTx = stateService.markFailed(tx.getId(), failedVerify);
+                    notifyPurchaseOutcome(cliente, product, failedTx);
                     PaymentTransactionResponse dto = PaymentTransactionResponse.fromEntity(failedTx);
                     dto.setProductoNombre(product.getProducto());
                     dto.setServicioNombre(product.getServicio());
@@ -168,6 +172,7 @@ public class GestoPagoPaymentService {
                     : ("06".equals(response.getCodigo()) || response.getCodigo() == null)
                     ? stateService.markUnknown(tx.getId(), response, "GestoPago no confirmo de forma concluyente")
                     : stateService.markFailed(tx.getId(), response);
+            notifyPurchaseOutcome(cliente, product, result);
             PaymentTransactionResponse dto = PaymentTransactionResponse.fromEntity(result);
             dto.setProductoNombre(product.getProducto());
             dto.setServicioNombre(product.getServicio());
@@ -178,6 +183,7 @@ public class GestoPagoPaymentService {
                 log.warn("GestoPago rechazo acceso por IP/Auth en sendTx para operationId={}", tx.getId());
                 GestoPagoTransaction failed = stateService.markFailed(
                         tx.getId(), GestoPagoTxXmlParser.buildIpBlockedResponse());
+                notifyPurchaseOutcome(cliente, product, failed);
                 PaymentTransactionResponse dto = PaymentTransactionResponse.fromEntity(failed);
                 dto.setProductoNombre(product.getProducto());
                 dto.setServicioNombre(product.getServicio());
@@ -194,6 +200,7 @@ public class GestoPagoPaymentService {
             log.warn("Error de estado/autenticacion previo en GestoPago para operationId={}: {}", tx.getId(), ex.getMessage());
             GestoPagoTransaction failed = stateService.markFailed(
                     tx.getId(), GestoPagoTxXmlParser.buildIpBlockedResponse());
+            notifyPurchaseOutcome(cliente, product, failed);
             PaymentTransactionResponse dto = PaymentTransactionResponse.fromEntity(failed);
             dto.setProductoNombre(product.getProducto());
             dto.setServicioNombre(product.getServicio());
@@ -202,6 +209,7 @@ public class GestoPagoPaymentService {
             if (GestoPagoTxXmlParser.isIpValidationFailure(null, ex.getMessage())) {
                 GestoPagoTransaction failed = stateService.markFailed(
                         tx.getId(), GestoPagoTxXmlParser.buildIpBlockedResponse());
+                notifyPurchaseOutcome(cliente, product, failed);
                 PaymentTransactionResponse dto = PaymentTransactionResponse.fromEntity(failed);
                 dto.setProductoNombre(product.getProducto());
                 dto.setServicioNombre(product.getServicio());
@@ -231,6 +239,45 @@ public class GestoPagoPaymentService {
                 .stream()
                 .map(tx -> enrichWithProduct(PaymentTransactionResponse.fromEntity(tx)))
                 .toList();
+    }
+
+    private void notifyPurchaseOutcome(Cliente cliente, GestoPagoProduct product, GestoPagoTransaction tx) {
+        if (emailNotificationService == null || cliente == null || cliente.getCorreo() == null || tx == null) {
+            return;
+        }
+        String nombreCompleto = java.util.stream.Stream.of(
+                        cliente.getNombre(),
+                        cliente.getSegundoNombre(),
+                        cliente.getApellidoPaterno(),
+                        cliente.getApellidoMaterno())
+                .filter(s -> s != null && !s.isBlank())
+                .map(String::trim)
+                .collect(java.util.stream.Collectors.joining(" "));
+        String productoDesc = product != null
+                ? ((product.getServicio() != null ? product.getServicio() + " - " : "") + product.getProducto())
+                : "Producto GestoPago #" + tx.getIdProducto();
+
+        if (tx.getEstado() == GestoPagoTransactionStatus.SUCCEEDED) {
+            emailNotificationService.sendPurchaseSucceededEmail(
+                    cliente.getCorreo(),
+                    nombreCompleto,
+                    productoDesc,
+                    tx.getMonto(),
+                    tx.getUpc(),
+                    tx.getProviderAuthorization(),
+                    tx.getPin(),
+                    tx.getCompletedAt());
+        } else if (tx.getEstado() == GestoPagoTransactionStatus.FAILED) {
+            emailNotificationService.sendPurchaseFailedEmail(
+                    cliente.getCorreo(),
+                    nombreCompleto,
+                    productoDesc,
+                    tx.getMonto(),
+                    tx.getUpc(),
+                    tx.getProviderCode(),
+                    tx.getProviderMessage(),
+                    tx.getCompletedAt());
+        }
     }
 
     private PaymentTransactionResponse enrichWithProduct(PaymentTransactionResponse res) {

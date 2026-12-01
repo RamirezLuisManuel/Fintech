@@ -36,6 +36,12 @@ public class OnboardingServiceImpl implements OnboardingService {
     @Autowired
     private com.proyecto.servicios.service.TotpService totpService;
 
+    @Autowired(required = false)
+    private com.proyecto.servicios.service.EmailVerificationService emailVerificationService;
+
+    @Autowired(required = false)
+    private com.proyecto.servicios.service.EmailNotificationService emailNotificationService;
+
     @Override
     @Transactional
     public RegistroClienteResponseDTO registrarCliente(ClienteRegistroDTO request) {
@@ -51,6 +57,10 @@ public class OnboardingServiceImpl implements OnboardingService {
         }
         if (clienteRepository.existsByCorreo(request.getCorreo())) {
             throw new OnboardingException(HttpStatus.CONFLICT, "El correo electronico ya esta registrado.");
+        }
+        if (emailVerificationService != null && !emailVerificationService.isEmailVerified(request.getCorreo())) {
+            throw new OnboardingException(HttpStatus.BAD_REQUEST,
+                    "Debes verificar tu correo electronico con el codigo de 6 digitos antes de completar el registro.");
         }
 
         boolean tieneEmpresa = request.getEmpresa() != null && !request.getEmpresa().isBlank();
@@ -109,7 +119,7 @@ public class OnboardingServiceImpl implements OnboardingService {
         Cuenta cuenta = new Cuenta();
         cuenta.setCliente(cliente);
         cuenta.setNumeroCuenta(generarNumeroCuentaUnico());
-        cuenta.setSaldo(new BigDecimal("1000.00")); 
+        cuenta.setSaldo(new BigDecimal("0.00"));
         cuenta.setActivo(true);
         cuentaRepository.save(cuenta);
 
@@ -125,6 +135,22 @@ public class OnboardingServiceImpl implements OnboardingService {
         usuario.setRol("CLIENTE");
         usuario.setFaceIdEnabled(false);
         usuarioRepository.save(usuario);
+
+        if (emailVerificationService != null) {
+            emailVerificationService.consumeVerification(cliente.getCorreo());
+        }
+        if (emailNotificationService != null) {
+            String nombreCompleto = java.util.stream.Stream.of(
+                            cliente.getNombre(),
+                            cliente.getSegundoNombre(),
+                            cliente.getApellidoPaterno(),
+                            cliente.getApellidoMaterno())
+                    .filter(s -> s != null && !s.isBlank())
+                    .map(String::trim)
+                    .collect(java.util.stream.Collectors.joining(" "));
+            emailNotificationService.sendAccountOpenedEmail(
+                    cliente.getCorreo(), nombreCompleto, cuenta.getNumeroCuenta());
+        }
 
         return RegistroClienteResponseDTO.builder()
                 .numeroCuenta(cuenta.getNumeroCuenta())

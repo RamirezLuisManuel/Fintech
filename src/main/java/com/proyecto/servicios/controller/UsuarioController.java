@@ -31,6 +31,29 @@ public class UsuarioController {
     private final UsuarioService usuarioService;
     @org.springframework.beans.factory.annotation.Autowired
     private PasswordEncoder passwordEncoder;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.proyecto.servicios.service.EmailVerificationService emailVerificationService;
+
+    @PostMapping(value = "/auth/email/send-code", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<GenericResponse<Map<String, String>>> sendEmailVerificationCode(
+            @RequestBody Map<String, String> body) {
+        String correo = body != null ? body.get("correo") : null;
+        emailVerificationService.sendVerificationCode(correo);
+        return ResponseEntity.ok(GenericResponse.exito(
+                "Código de verificación enviado a tu correo electrónico",
+                Map.of("mensaje", "Código enviado correctamente")));
+    }
+
+    @PostMapping(value = "/auth/email/verify-code", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<GenericResponse<Map<String, Boolean>>> verifyEmailCode(
+            @RequestBody Map<String, String> body) {
+        String correo = body != null ? body.get("correo") : null;
+        String codigo = body != null ? body.get("codigo") : null;
+        emailVerificationService.verifyCode(correo, codigo);
+        return ResponseEntity.ok(GenericResponse.exito(
+                "Correo electrónico verificado correctamente",
+                Map.of("verificado", true)));
+    }
 
     @PostMapping(value = "/auth/login", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<GenericResponse<AuthResponse>> login(@Valid @RequestBody AuthRequest request) {

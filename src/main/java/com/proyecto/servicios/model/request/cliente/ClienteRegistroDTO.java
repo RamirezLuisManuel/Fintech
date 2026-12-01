@@ -11,7 +11,7 @@ public class ClienteRegistroDTO {
 
     @NotBlank(message = "El nombre es obligatorio")
     @Pattern(regexp = "^[A-ZÁÉÍÓÚÑ][a-zA-ZÁÉÍÓÚáéíóúÑñ]*$", message = "El nombre debe iniciar con mayuscula y no puede contener espacios ni numeros")
-    @Size(min = 3, max = 50, message = "El nombre debe tener entre 3 y 50 caracteres")
+    @Size(min = 2, max = 50, message = "El nombre debe tener entre 2 y 50 caracteres")
     private String nombre;
 
     @Pattern(regexp = "^([A-ZÁÉÍÓÚÑ][a-zA-ZÁÉÍÓÚáéíóúÑñ]*)?$", message = "El segundo nombre debe iniciar con mayuscula y no puede contener espacios")
@@ -20,12 +20,12 @@ public class ClienteRegistroDTO {
 
     @NotBlank(message = "El apellido paterno es obligatorio")
     @Pattern(regexp = "^[A-ZÁÉÍÓÚÑ][a-zA-ZÁÉÍÓÚáéíóúÑñ]*$", message = "El apellido paterno debe iniciar con mayuscula y no puede contener espacios")
-    @Size(min = 3, max = 50, message = "El apellido paterno debe tener entre 3 y 50 caracteres")
+    @Size(min = 2, max = 50, message = "El apellido paterno debe tener entre 2 y 50 caracteres")
     private String apellidoPaterno;
 
     @NotBlank(message = "El apellido materno es obligatorio")
     @Pattern(regexp = "^[A-ZÁÉÍÓÚÑ][a-zA-ZÁÉÍÓÚáéíóúÑñ]*$", message = "El apellido materno debe iniciar con mayuscula y no puede contener espacios")
-    @Size(min = 3, max = 50, message = "El apellido materno debe tener entre 3 y 50 caracteres")
+    @Size(min = 2, max = 50, message = "El apellido materno debe tener entre 2 y 50 caracteres")
     private String apellidoMaterno;
 
     @NotNull(message = "La fecha de nacimiento es obligatoria")
@@ -73,9 +73,9 @@ public class ClienteRegistroDTO {
     private BigDecimal ingresoMensual;
 
     @NotBlank(message = "La contraseña es obligatoria")
-    @Size(min = 8, max = 13, message = "La contraseña debe tener entre 8 y 13 caracteres")
-    @Pattern(regexp = "^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[@#$%^&+=!*._-]).{8,13}$",
-            message = "La contraseña debe tener entre 8 y 13 caracteres, 1 mayuscula, 1 minuscula, 1 numero y 1 caracter especial")
+    @Size(min = 8, max = 12, message = "La contraseña debe tener entre 8 y 12 caracteres")
+    @Pattern(regexp = "^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[@#$%^&+=!*._-]).{8,12}$",
+            message = "La contraseña debe tener entre 8 y 12 caracteres, 1 mayuscula, 1 minuscula, 1 numero y 1 caracter especial")
     private String password;
 
     @NotNull(message = "El domicilio es obligatorio")
