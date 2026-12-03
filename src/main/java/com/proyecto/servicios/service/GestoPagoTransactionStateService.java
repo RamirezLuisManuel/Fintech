@@ -196,6 +196,8 @@ public class GestoPagoTransactionStateService {
         tx.setProviderTransactionId(response.getIdTx());
         tx.setProviderAuthorization(response.getNumeroAutorizacion());
         tx.setPin(response.getPin());
-        tx.setLegend(response.getLegend());
+        if (response.getLegend() != null && !response.getLegend().isBlank()) {
+            tx.setLegend(response.getLegend());
+        }
     }
 }

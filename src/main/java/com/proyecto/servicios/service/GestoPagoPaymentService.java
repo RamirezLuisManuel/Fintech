@@ -111,7 +111,33 @@ public class GestoPagoPaymentService {
 
         // 4. Validar recursos, saldo y reglas de producto
         paymentValidator.validateResources(usuario, cliente, cuenta);
-        paymentValidator.validateAvailableBalance(cuenta, request.getMonto());
+        try {
+            paymentValidator.validateAvailableBalance(cuenta, request.getMonto());
+        } catch (ResponseStatusException balanceEx) {
+            if (emailNotificationService != null && cliente != null
+                    && cliente.getCorreo() != null && !cliente.getCorreo().isBlank()) {
+                String nombreCompleto = java.util.stream.Stream.of(
+                                cliente.getNombre(),
+                                cliente.getSegundoNombre(),
+                                cliente.getApellidoPaterno(),
+                                cliente.getApellidoMaterno())
+                        .filter(s -> s != null && !s.isBlank())
+                        .map(String::trim)
+                        .collect(java.util.stream.Collectors.joining(" "));
+                String productoDesc = (product.getServicio() != null ? product.getServicio() + " - " : "") + product.getProducto();
+                emailNotificationService.sendPurchaseFailedEmail(
+                        cliente.getCorreo(),
+                        nombreCompleto,
+                        productoDesc,
+                        request.getMonto(),
+                        "N/A",
+                        "SALDO_INSUFICIENTE",
+                        balanceEx.getReason() != null ? balanceEx.getReason() : "Saldo disponible insuficiente para realizar el pago",
+                        LocalDateTime.now(),
+                        product.getLegend());
+            }
+            throw balanceEx;
+        }
         GestoPagoPaymentValidator.ValidatedPayment validated =
                 paymentValidator.validateProductAndBuildInput(product, request);
 
@@ -133,6 +159,7 @@ public class GestoPagoPaymentService {
         tx.setTelefono(validated.telefono());
         tx.setReferencia(validated.referencia());
         tx.setMonto(request.getMonto());
+        tx.setLegend(product.getLegend());
         tx.setUnidad(commercialUnit);
         tx.setHoraLocal(horaLocal);
 
@@ -256,6 +283,9 @@ public class GestoPagoPaymentService {
         String productoDesc = product != null
                 ? ((product.getServicio() != null ? product.getServicio() + " - " : "") + product.getProducto())
                 : "Producto GestoPago #" + tx.getIdProducto();
+        String leyenda = (tx.getLegend() != null && !tx.getLegend().isBlank())
+                ? tx.getLegend().trim()
+                : (product != null && product.getLegend() != null ? product.getLegend().trim() : null);
 
         if (tx.getEstado() == GestoPagoTransactionStatus.SUCCEEDED) {
             emailNotificationService.sendPurchaseSucceededEmail(
@@ -266,7 +296,8 @@ public class GestoPagoPaymentService {
                     tx.getUpc(),
                     tx.getProviderAuthorization(),
                     tx.getPin(),
-                    tx.getCompletedAt());
+                    tx.getCompletedAt(),
+                    leyenda);
         } else if (tx.getEstado() == GestoPagoTransactionStatus.FAILED) {
             emailNotificationService.sendPurchaseFailedEmail(
                     cliente.getCorreo(),
@@ -276,7 +307,8 @@ public class GestoPagoPaymentService {
                     tx.getUpc(),
                     tx.getProviderCode(),
                     tx.getProviderMessage(),
-                    tx.getCompletedAt());
+                    tx.getCompletedAt(),
+                    leyenda);
         }
     }
 
@@ -290,6 +322,10 @@ public class GestoPagoPaymentService {
                 productRepository.findById(res.getIdProducto()).ifPresent(p -> {
                     res.setProductoNombre(p.getProducto());
                     res.setServicioNombre(p.getServicio());
+                    if ((res.getLegend() == null || res.getLegend().isBlank())
+                            && p.getLegend() != null && !p.getLegend().isBlank()) {
+                        res.setLegend(p.getLegend().trim());
+                    }
                 });
             }
         }

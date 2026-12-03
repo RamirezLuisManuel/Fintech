@@ -152,6 +152,19 @@ public class EmailNotificationService {
             String authorization,
             String pinDigital,
             LocalDateTime fecha) {
+        sendPurchaseSucceededEmail(recipientEmail, nombreCompleto, productoNombre, monto, upc, authorization, pinDigital, fecha, null);
+    }
+
+    public void sendPurchaseSucceededEmail(
+            String recipientEmail,
+            String nombreCompleto,
+            String productoNombre,
+            BigDecimal monto,
+            String upc,
+            String authorization,
+            String pinDigital,
+            LocalDateTime fecha,
+            String leyendaProducto) {
         String safeName = (nombreCompleto != null && !nombreCompleto.isBlank()) ? nombreCompleto : "Cliente";
         String montoFmt = formatMxn(monto);
         String fechaFmt = (fecha != null ? fecha : LocalDateTime.now()).format(DATE_FMT);
@@ -175,11 +188,17 @@ public class EmailNotificationService {
             body.append(buildHighlightBanner("#EFF6FF", "#BFDBFE", "#1E3A8A", "PIN / CÓDIGO DIGITAL", pinDigital));
         }
 
-        body.append(buildSummaryTable(rows))
-                .append(buildCalloutBox(
-                        "#F0FDF4", "#BBF7D0", "#166534",
-                        "Conserva este comprobante para cualquier aclaración. También puedes consultarlo en cualquier momento desde tu Historial de Compras."
-                ));
+        body.append(buildSummaryTable(rows));
+        if (leyendaProducto != null && !leyendaProducto.isBlank()) {
+            body.append(buildCalloutBox(
+                    "#F8FAFC", "#94A3B8", "#334155",
+                    "<strong>Leyenda del producto:</strong> " + escapeHtml(leyendaProducto.trim())
+            ));
+        }
+        body.append(buildCalloutBox(
+                "#F0FDF4", "#BBF7D0", "#166534",
+                "Conserva este comprobante para cualquier aclaración. También puedes consultarlo en cualquier momento desde tu Historial de Compras."
+        ));
 
         String subject = "Comprobante de Compra Exitosa (" + montoFmt + ") — Fintech GestoPago";
         String html = buildEmailShell(
@@ -191,12 +210,13 @@ public class EmailNotificationService {
                 body.toString()
         );
         String text = "Compra exitosa en Fintech GestoPago: " + productoNombre
-                + " por " + montoFmt + ". Folio UPC: " + upc;
+                + " por " + montoFmt + ". Folio UPC: " + upc
+                + (leyendaProducto != null && !leyendaProducto.isBlank() ? "\nLeyenda del producto: " + leyendaProducto.trim() : "");
         sendAsync(recipientEmail, subject, html, text);
     }
 
     /**
-     * Notificación asíncrona de compra rechazada.
+     * Notificación asíncrona de compra rechazada o saldo insuficiente.
      */
     public void sendPurchaseFailedEmail(
             String recipientEmail,
@@ -207,42 +227,75 @@ public class EmailNotificationService {
             String providerCode,
             String providerMessage,
             LocalDateTime fecha) {
+        sendPurchaseFailedEmail(recipientEmail, nombreCompleto, productoNombre, monto, upc, providerCode, providerMessage, fecha, null);
+    }
+
+    public void sendPurchaseFailedEmail(
+            String recipientEmail,
+            String nombreCompleto,
+            String productoNombre,
+            BigDecimal monto,
+            String upc,
+            String providerCode,
+            String providerMessage,
+            LocalDateTime fecha,
+            String leyendaProducto) {
         String safeName = (nombreCompleto != null && !nombreCompleto.isBlank()) ? nombreCompleto : "Cliente";
         String montoFmt = formatMxn(monto);
         String fechaFmt = (fecha != null ? fecha : LocalDateTime.now()).format(DATE_FMT);
+        boolean isInsufficientFunds = "SALDO_INSUFICIENTE".equalsIgnoreCase(providerCode)
+                || (providerMessage != null && providerMessage.toLowerCase(Locale.ROOT).contains("saldo"));
 
         Map<String, String> rows = new LinkedHashMap<>();
         rows.put("Producto / Servicio", productoNombre);
         rows.put("Importe Solicitado", montoFmt);
-        rows.put("Estado", "Rechazada");
-        rows.put("Código de Respuesta", providerCode != null ? providerCode : "N/A");
+        rows.put("Estado", isInsufficientFunds ? "Rechazada por Saldo Insuficiente" : "Rechazada");
+        rows.put("Causa / Código", isInsufficientFunds ? "Saldo insuficiente" : (providerCode != null ? providerCode : "Rechazada"));
         rows.put("Motivo", providerMessage != null ? providerMessage : "Operación rechazada por el proveedor");
-        rows.put("Folio UPC", upc != null ? upc : "N/A");
+        if (upc != null && !upc.isBlank() && !"N/A".equalsIgnoreCase(upc)) {
+            rows.put("Folio UPC", upc);
+        }
         rows.put("Fecha y Hora", fechaFmt);
 
-        String bodyHtml =
-                "<p style=\"margin:0 0 14px 0;color:#334155;font-size:15px;line-height:1.6;\">"
-                        + "Hola <strong>" + escapeHtml(safeName) + "</strong>, te informamos que tu intento de compra no pudo completarse."
-                        + "</p>"
-                        + buildHighlightBanner("#FEF2F2", "#FECACA", "#991B1B", "SIN CARGO DEFINITIVO", montoFmt + " — Saldo liberado")
-                        + buildSummaryTable(rows)
-                        + buildCalloutBox(
-                        "#FFFBEB", "#FDE68A", "#92400E",
-                        "<strong>Tu dinero está seguro:</strong> No se realizó ningún cobro definitivo y el monto retenido fue reintegrado automáticamente a tu saldo disponible."
-                );
+        StringBuilder bodyHtml = new StringBuilder();
+        bodyHtml.append("<p style=\"margin:0 0 14px 0;color:#334155;font-size:15px;line-height:1.6;\">")
+                .append("Hola <strong>").append(escapeHtml(safeName)).append("</strong>, te informamos que tu intento de compra no pudo completarse.")
+                .append("</p>")
+                .append(buildHighlightBanner(
+                        "#FEF2F2", "#FECACA", "#991B1B",
+                        isInsufficientFunds ? "SALDO INSUFICIENTE" : "SIN CARGO DEFINITIVO",
+                        isInsufficientFunds ? montoFmt + " — Fondea tu tarjeta" : montoFmt + " — Saldo liberado"))
+                .append(buildSummaryTable(rows));
 
-        String subject = "Aviso de Compra Rechazada — Fintech GestoPago";
+        if (leyendaProducto != null && !leyendaProducto.isBlank()) {
+            bodyHtml.append(buildCalloutBox(
+                    "#F8FAFC", "#94A3B8", "#334155",
+                    "<strong>Leyenda del producto:</strong> " + escapeHtml(leyendaProducto.trim())
+            ));
+        }
+
+        bodyHtml.append(buildCalloutBox(
+                "#FFFBEB", "#FDE68A", "#92400E",
+                isInsufficientFunds
+                        ? "<strong>Saldo insuficiente:</strong> Tu cuenta no cuenta con fondos suficientes para cubrir esta compra. No se realizó ningún cargo."
+                        : "<strong>Tu dinero está seguro:</strong> No se realizó ningún cobro definitivo y el monto retenido fue reintegrado automáticamente a tu saldo disponible."
+        ));
+
+        String subject = isInsufficientFunds
+                ? "Aviso de Compra Rechazada por Saldo Insuficiente — Fintech GestoPago"
+                : "Aviso de Compra Rechazada — Fintech GestoPago";
         String html = buildEmailShell(
-                "COMPRA RECHAZADA",
+                isInsufficientFunds ? "SALDO INSUFICIENTE" : "COMPRA RECHAZADA",
                 "#B91C1C",
                 "#7F1D1D",
-                "Operación no completada",
+                isInsufficientFunds ? "Saldo insuficiente para operar" : "Operación no completada",
                 productoNombre,
-                bodyHtml
+                bodyHtml.toString()
         );
-        String text = "Compra rechazada en Fintech GestoPago: " + productoNombre
-                + " por " + montoFmt + ". Código: " + providerCode + " — " + providerMessage
-                + ". Tu saldo fue liberado automáticamente.";
+        String text = (isInsufficientFunds ? "Compra rechazada por saldo insuficiente" : "Compra rechazada")
+                + " en Fintech GestoPago: " + productoNombre
+                + " por " + montoFmt + ". Motivo: " + providerMessage
+                + (leyendaProducto != null && !leyendaProducto.isBlank() ? "\nLeyenda del producto: " + leyendaProducto.trim() : "");
         sendAsync(recipientEmail, subject, html, text);
     }
 
